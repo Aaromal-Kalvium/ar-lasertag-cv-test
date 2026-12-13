@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#08090c" />
+    <meta name="color-scheme" content="dark" />
+    <title>AR Laser Tag · CV Test Rig</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <video id="video" playsinline muted autoplay></video>
+        <img id="still" alt="" hidden />
+        <canvas id="overlay"></canvas>
+
+        <div id="hud">
+          <div class="hud-group">
+            <span class="dot" id="statusDot"></span>
+            <span class="hud-status" id="statusText">booting</span>
+            <span class="chip"><b id="fps">0</b><i>fps</i></span>
+            <span class="chip"><b id="latency">–</b><i>ms</i></span>
+            <span class="chip"><b id="persons">0</b><i>people</i></span>
+            <span class="chip"><b id="conf">–</b><i>conf</i></span>
+            <span class="chip tag" id="epChip">—</span>
+          </div>
+          <div class="hud-group">
+            <button class="icon-btn" id="btnFs" aria-label="Fullscreen">⛶</button>
+            <button class="icon-btn" id="btnPanel" aria-label="Settings">☰</button>
+          </div>
+        </div>
+
+        <div id="stageHint" class="stage-hint">
+          <div class="hint-card">
+            <p class="eyebrow">Technical prototype · not the game</p>
+            <h1>RTMO-s pose test rig</h1>
+            <p class="hint-copy">
+              Multi-person detection and 17 body landmarks on-device, with tracking IDs.
+              Built for the AR laser tag prototype.
+            </p>
+            <div class="hint-actions">
+              <button id="btnStart" class="primary">Start rear camera</button>
+              <button id="btnSelfTest" class="ghost">Still-image self-test</button>
+            </div>
+            <p class="hint-note">
+              Frames are processed on this phone. Nothing is uploaded, recorded or stored.
+            </p>
+          </div>
+        </div>
+
+        <div id="loader" class="loader" hidden>
+          <div class="loader-box">
+            <p class="loader-title" id="loaderTitle">Loading model</p>
+            <div class="bar"><div class="bar-fill" id="loaderBar"></div></div>
+            <p class="loader-note" id="loaderNote"></p>
+          </div>
+        </div>
+
+        <div id="privacy">on-device · no upload · no recording</div>
+        <button id="btnSelfTestExit" class="self-test-exit" hidden>Close test</button>
+      </div>
+
+      <aside id="panel" class="panel" hidden>
+        <header class="panel-head">
+          <h2>Settings</h2>
+          <button class="icon-btn" id="btnPanelClose" aria-label="Close">✕</button>
+        </header>
+
+        <section class="panel-body">
+          <div class="row">
+            <label class="row-label">Inference engine</label>
+            <div class="seg" id="segEp">
+              <button data-ep="webgpu">GPU · WebGPU</button>
+              <button data-ep="wasm">CPU · WASM</button>
+            </div>
+            <p class="row-note" id="epNote">WebGPU status: checking…</p>
+          </div>
+
+          <div class="row">
+            <label class="row-label" for="selCapture">Camera capture size</label>
+            <select id="selCapture" class="select">
+              <option value="640x480">640 × 480</option>
+              <option value="1280x720" selected>1280 × 720</option>
+              <option value="1920x1080">1920 × 1080</option>
+            </select>
+            <p class="row-note">
+              RTMO-s is exported for a fixed 640 × 640 graph input. This setting changes the
+              camera stream that is letterboxed into it.
+            </p>
+          </div>
+
+          <div class="row">
+            <label class="row-label" for="rngHz">Inference rate <b id="valHz">10</b> Hz</label>
+            <input id="rngHz" type="range" min="1" max="30" step="1" value="10" />
+            <p class="row-note">Frames are skipped between inferences. The overlay keeps drawing.</p>
+          </div>
+
+          <div class="row">
+            <label class="row-label" for="rngScore">Person score threshold <b id="valScore">0.40</b></label>
+            <input id="rngScore" type="range" min="10" max="90" step="5" value="40" />
+          </div>
+
+          <div class="row">
+            <label class="row-label" for="rngKp">Keypoint threshold <b id="valKp">0.30</b></label>
+            <input id="rngKp" type="range" min="0" max="90" step="5" value="30" />
+          </div>
+
+          <div class="row">
+            <label class="row-label">Overlay</label>
+            <div class="toggles">
+              <label class="toggle"><input type="checkbox" id="chkBoxes" checked /><span>Boxes</span></label>
+              <label class="toggle"><input type="checkbox" id="chkSkeleton" checked /><span>Skeleton</span></label>
+              <label class="toggle"><input type="checkbox" id="chkIds" checked /><span>IDs</span></label>
+              <label class="toggle"><input type="checkbox" id="chkScores" checked /><span>Scores</span></label>
+            </div>
+          </div>
+
+          <div class="row">
+            <label class="row-label">Tracking</label>
+            <label class="toggle"><input type="checkbox" id="chkTrack" checked /><span>Assign temporary IDs (SORT-style IoU + motion)</span></label>
+          </div>
+
+          <div class="row">
+            <label class="row-label">Appearance matching (optional test mode)</label>
+            <label class="toggle">
+              <input type="checkbox" id="chkReid" /><span>OSNet x1.0 embeddings</span>
+            </label>
+            <p class="row-note" id="reidNote">
+              Adds a 512-dim appearance vector per person and re-identifies lost IDs. Extra CPU cost.
+            </p>
+          </div>
+
+          <div class="row actions">
+            <button class="ghost" id="btnReport">Export performance report</button>
+            <button class="ghost" id="btnReset">Reset statistics</button>
+          </div>
+
+          <div class="row meta">
+            <p id="modelMeta">Model: —</p>
+            <p id="runtimeMeta">Runtime: —</p>
+            <p id="deviceMeta">Device: —</p>
+          </div>
+        </section>
+      </aside>
+
+      <div id="toast" class="toast" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
