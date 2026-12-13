@@ -1,0 +1,17 @@
+node_modules/
+dist/
+models/.venv/
+models/**/*.onnx
+models/*.onnx
+models/*.zip
+models/osnet_raw/
+models/test_coco.jpg
+public/models/*.onnx
+public/models/*.part1
+public/models/*.part2
+public/models/test_coco.jpg
+public/ort/*.part1
+public/ort/*.part2
+public/ort/*.mjs
+artifacts/
+*.log
