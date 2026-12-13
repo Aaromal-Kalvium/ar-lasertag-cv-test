@@ -1,0 +1,17 @@
+{
+  "rtmo": {
+    "file": "rtmo-s_640.onnx",
+    "parts": 2,
+    "bytes": 39617685
+  },
+  "osnet": {
+    "file": "osnet_x1_0.onnx",
+    "parts": 1,
+    "bytes": 1330834
+  },
+  "ortWasm": {
+    "file": "ort-wasm-simd-threaded.jsep.wasm",
+    "parts": 2,
+    "bytes": 29520971
+  }
+}
