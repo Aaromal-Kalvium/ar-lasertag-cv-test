@@ -13,5 +13,6 @@ public/models/test_coco.jpg
 public/ort/*.part1
 public/ort/*.part2
 public/ort/*.mjs
+package-lock.json
 artifacts/
 *.log
