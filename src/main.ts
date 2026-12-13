@@ -338,3 +338,325 @@ function drawFrame(): void {
   const map = coverMapper(video.videoWidth, video.videoHeight, overlay.clientWidth, overlay.clientHeight);
   drawScene(overlay, people, config, map, config.ids);
 }
+
+/* ------------------------------------------------------------ still image test */
+
+interface Reference {
+  letterboxRatio: number;
+  boxes: number[][];
+  scores: number[];
+}
+
+function iou(a: number[], b: number[]): number {
+  const x1 = Math.max(a[0], b[0]);
+  const y1 = Math.max(a[1], b[1]);
+  const x2 = Math.min(a[2], b[2]);
+  const y2 = Math.min(a[3], b[3]);
+  const w = x2 - x1;
+  const h = y2 - y1;
+  if (w <= 0 || h <= 0) return 0;
+  const inter = w * h;
+  const aa = (a[2] - a[0]) * (a[3] - a[1]);
+  const bb = (b[2] - b[0]) * (b[3] - b[1]);
+  return inter / (aa + bb - inter + 1e-6);
+}
+
+async function runSelfTest(): Promise<void> {
+  if (mode === 'video') await stopCamera();
+  mode = 'still';
+  hint.hidden = true;
+  showLoader('Still-image self-test', 'Running RTMO-s once on a real photo');
+  try {
+    await ensureReady();
+    const img = new Image();
+    img.src = '/models/test_coco.jpg';
+    await img.decode();
+    still.src = img.src;
+    still.hidden = false;
+    video.hidden = true;
+    selfTestExit.hidden = false;
+
+    const t0 = performance.now();
+    const pre = preprocessor.process(img, img.naturalWidth, img.naturalHeight);
+    const out = await engine.run(pre.data);
+    const dets = decode(out.dets, out.kps, out.rows, pre.ratio, 0.5, img.naturalWidth, img.naturalHeight);
+    const totalMs = performance.now() - t0;
+
+    people = dets.map((d, i) => ({ ...d, id: i + 1, hits: 1, age: 0, appearance: 1 }));
+    const map = containMapper(img.naturalWidth, img.naturalHeight, overlay.clientWidth, overlay.clientHeight);
+    drawScene(overlay, people, config, map, config.ids);
+    personsEl.textContent = String(people.length);
+    latencyEl.textContent = out.ms.toFixed(0);
+    confEl.textContent = people.length
+      ? (people.reduce((a, p) => a + p.score, 0) / people.length).toFixed(2)
+      : '–';
+
+    const refRes = await fetch('/models/reference_rtmo_s.json', { cache: 'force-cache' });
+    const ref = (await refRes.json()) as Reference;
+    const expected = ref.boxes.map((b) => b.map((v) => v / ref.letterboxRatio));
+    const used = new Set<number>();
+    let matched = 0;
+    for (const box of expected) {
+      let bestIdx = -1;
+      let bestIou = 0.5;
+      for (let i = 0; i < dets.length; i++) {
+        if (used.has(i)) continue;
+        const v = iou(box, dets[i].box);
+        if (v > bestIou) {
+          bestIou = v;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        used.add(bestIdx);
+        matched++;
+      }
+    }
+
+    const result: SelfTestResult = {
+      ranAt: new Date().toISOString(),
+      passed: matched === expected.length && expected.length > 0,
+      expected: expected.length,
+      matched,
+      detected: dets.length,
+      scoreThreshold: 0.5,
+      inferMs: Number(out.ms.toFixed(2)),
+      ep: engine.ep,
+      detail: `${matched}/${expected.length} reference people matched (IoU >= 0.5), ${dets.length} people detected, ${out.ms.toFixed(0)} ms inference, ${totalMs.toFixed(0)} ms end-to-end`,
+    };
+    stats.selfTest = result;
+    setStatus(result.passed ? 'self-test pass' : 'self-test check', result.passed ? 'live' : 'error');
+    toast(
+      `${result.passed ? 'Self-test PASS' : 'Self-test REVIEW'} — ${result.detail}`,
+      result.passed ? 'info' : 'error',
+      9000,
+    );
+  } catch (err) {
+    setStatus('self-test error', 'error');
+    toast(`Self-test failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 9000);
+  } finally {
+    hideLoader();
+  }
+}
+
+function drawStill(): void {
+  if (mode !== 'still' || !still.naturalWidth) return;
+  const map = containMapper(still.naturalWidth, still.naturalHeight, overlay.clientWidth, overlay.clientHeight);
+  drawScene(overlay, people, config, map, config.ids);
+}
+
+/* ------------------------------------------------------------------- report */
+
+async function exportReport(): Promise<void> {
+  {
+    const report = await buildReportAsync({
+      ep: engine.ep,
+      modelBytes: engine.modelBytes,
+      config,
+      summary: stats.summary(),
+      samples: stats.raw(),
+      selfTest: stats.selfTest,
+      camera: mode === 'video' ? { width: cameraSize.w, height: cameraSize.h } : null,
+    });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadJson(report, `ar-lasertag-cv-report-${stamp}.json`);
+    toast('Report saved as JSON (stays on this device).');
+  }
+}
+
+/* ---------------------------------------------------------------- fullscreen */
+
+async function toggleFullscreen(): Promise<void> {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+      };
+      if (orientation?.lock) {
+        try {
+          await orientation.lock('landscape');
+        } catch {
+          toast('Landscape lock not supported here. Rotate the phone by hand.');
+        }
+      }
+      btnFs.textContent = '⤢';
+    } else {
+      await document.exitFullscreen();
+      btnFs.textContent = '⛶';
+    }
+  } catch (err) {
+    toast(`Fullscreen failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+  }
+}
+
+/* -------------------------------------------------------------- settings UI */
+
+function syncControls(): void {
+  $<HTMLElement>('valHz').textContent = String(config.targetHz);
+  $<HTMLElement>('valScore').textContent = config.scoreThr.toFixed(2);
+  $<HTMLElement>('valKp').textContent = config.kpThr.toFixed(2);
+  for (const btn of $<HTMLElement>('segEp').querySelectorAll<HTMLButtonElement>('button')) {
+    btn.classList.toggle('active', btn.dataset.ep === config.ep);
+  }
+}
+
+function bindControls(): void {
+  $<HTMLButtonElement>('btnStart').addEventListener('click', () => void startCamera());
+  $<HTMLButtonElement>('btnSelfTest').addEventListener('click', () => void runSelfTest());
+  selfTestExit.addEventListener('click', () => {
+    mode = 'idle';
+    still.hidden = true;
+    selfTestExit.hidden = true;
+    overlay.getContext('2d')?.clearRect(0, 0, overlay.width, overlay.height);
+    hint.hidden = false;
+    setStatus('idle');
+  });
+  $<HTMLButtonElement>('btnPanel').addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+  });
+  $<HTMLButtonElement>('btnPanelClose').addEventListener('click', () => {
+    panel.hidden = true;
+  });
+  btnFs.addEventListener('click', () => void toggleFullscreen());
+  $<HTMLButtonElement>('btnReport').addEventListener('click', () => void exportReport());
+  $<HTMLButtonElement>('btnReset').addEventListener('click', () => {
+    stats.reset();
+    stats.start();
+    tracker.reset();
+    people = [];
+    personsEl.textContent = '0';
+    latencyEl.textContent = '–';
+    confEl.textContent = '–';
+    toast('Statistics reset.');
+  });
+
+  const seg = $<HTMLElement>('segEp');
+  seg.addEventListener('click', (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-ep]');
+    if (!btn || btn.disabled) return;
+    const ep = btn.dataset.ep as EpKind;
+    if (ep === config.ep) return;
+    void (async () => {
+      try {
+        await ensureReady();
+        showLoader('Switching inference engine');
+        config.ep = ep;
+        syncControls();
+        await engine.setProvider(ep);
+        hideLoader();
+        if (engine.note) toast(engine.note, 'error', 9000);
+        updateMeta();
+        setStatus('engine ready');
+      } catch (err) {
+        hideLoader();
+        toast(`Engine switch failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    })();
+  });
+
+  $<HTMLSelectElement>('selCapture').addEventListener('change', (ev) => {
+    const value = (ev.target as HTMLSelectElement).value;
+    const [w, h] = value.split('x').map(Number);
+    config.captureW = w;
+    config.captureH = h;
+    if (mode === 'video') {
+      void (async () => {
+        await stopCamera();
+        mode = 'idle';
+        loopRunning = false;
+        await startCamera();
+      })();
+    }
+  });
+
+  $<HTMLInputElement>('rngHz').addEventListener('input', (ev) => {
+    config.targetHz = Number((ev.target as HTMLInputElement).value);
+    $<HTMLElement>('valHz').textContent = String(config.targetHz);
+  });
+  $<HTMLInputElement>('rngScore').addEventListener('input', (ev) => {
+    config.scoreThr = Number((ev.target as HTMLInputElement).value) / 100;
+    $<HTMLElement>('valScore').textContent = config.scoreThr.toFixed(2);
+  });
+  $<HTMLInputElement>('rngKp').addEventListener('input', (ev) => {
+    config.kpThr = Number((ev.target as HTMLInputElement).value) / 100;
+    $<HTMLElement>('valKp').textContent = config.kpThr.toFixed(2);
+  });
+
+  const toggle = (id: string, key: keyof AppConfig): void => {
+    $<HTMLInputElement>(id).addEventListener('change', (ev) => {
+      (config[key] as boolean) = (ev.target as HTMLInputElement).checked;
+    });
+  };
+  toggle('chkBoxes', 'boxes');
+  toggle('chkSkeleton', 'skeleton');
+  toggle('chkIds', 'ids');
+  toggle('chkScores', 'scores');
+  toggle('chkTrack', 'tracking');
+
+  $<HTMLInputElement>('chkReid').addEventListener('change', (ev) => {
+    const input = ev.target as HTMLInputElement;
+    const note = $<HTMLElement>('reidNote');
+    if (!input.checked) {
+      config.reid = false;
+      note.textContent = 'Appearance matching off.';
+      return;
+    }
+    void (async () => {
+      try {
+        await ensureReady();
+        note.textContent = 'Loading OSNet x1.0…';
+        await reid.load(manifest as AssetManifest, (s) => {
+          note.textContent = s;
+        });
+        config.reid = true;
+        note.textContent = 'OSNet x1.0 ready: 512-d embeddings, ~1 run per second, up to 4 people per run.';
+      } catch (err) {
+        input.checked = false;
+        config.reid = false;
+        note.textContent = `OSNet failed to load: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    })();
+  });
+
+  window.addEventListener('resize', () => {
+    if (mode === 'video') drawFrame();
+    else drawStill();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) btnFs.textContent = '⛶';
+  });
+}
+
+/* --------------------------------------------------------------------- boot */
+
+function boot(): void {
+  bindControls();
+  syncControls();
+  setStatus('ready');
+  epChip.textContent = webgpuAvailable() ? 'gpu?' : 'cpu';
+  $<HTMLElement>('epNote').textContent = webgpuAvailable()
+    ? 'WebGPU available. Unsupported graph parts (NMS, TopK) stay on CPU.'
+    : 'WebGPU is not available in this browser. CPU (WASM) will be used.';
+  $<HTMLElement>('deviceMeta').textContent = `Device: ${navigator.userAgent}`;
+  void gpuDescription().then((d) => {
+    if (d) $<HTMLElement>('epNote').textContent += ` GPU: ${d}.`;
+  });
+
+  // Debug hook for automated verification in a browser session.
+  (window as unknown as { __cvTest: unknown }).__cvTest = {
+    config,
+    engine,
+    stats,
+    runSelfTest,
+    startCamera,
+    get people() {
+      return people;
+    },
+    get mode() {
+      return mode;
+    },
+  };
+}
+
+boot();
