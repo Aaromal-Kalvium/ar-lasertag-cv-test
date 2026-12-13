@@ -1,0 +1,21 @@
+{
+  "name": "ar-lasertag-cv-test",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "On-device RTMO-s multi-person pose test rig for a future multiplayer AR laser tag game",
+  "scripts": {
+    "assets": "node scripts/prepare-assets.mjs",
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && node scripts/prepare-assets.mjs && vite build && node scripts/clean-dist.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  }
+}
